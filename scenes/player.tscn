@@ -22,7 +22,7 @@ transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.62, 0)
 current = true
 fov = 75.0
 near = 0.08
-far = 320.0
+far = 150.0
 
 [node name="Flashlight" type="SpotLight3D" parent="Head/Camera3D"]
 light_color = Color(1, 0.96, 0.85, 1)

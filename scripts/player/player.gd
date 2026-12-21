@@ -105,11 +105,13 @@ func _build_viewmodel() -> void:
 # ------------------------------------------------------------------ frame
 func _process(delta: float) -> void:
 	var l := GameState.consume_look()
+	if GameState.input_locked:
+		l = Vector2.ZERO
 	if l != Vector2.ZERO:
 		rotate_y(-l.x * LOOK_SENS)
 		_pitch = clampf(_pitch - l.y * LOOK_SENS, -1.45, 1.45)
 		head.rotation.x = _pitch
-	if Input.is_action_just_pressed("flashlight"):
+	if Input.is_action_just_pressed("flashlight") and not GameState.input_locked:
 		flashlight.visible = not flashlight.visible
 		_lens_mat.emission_energy_multiplier = 3.0 if flashlight.visible else 0.0
 
@@ -139,16 +141,17 @@ func _physics_process(delta: float) -> void:
 		global_position = spawn_pos + Vector3(0, 1.0, 0)
 		velocity = Vector3.ZERO
 
-	var input_dir := Input.get_vector("move_left", "move_right", "move_forward", "move_back")
+	var locked := GameState.input_locked
+	var input_dir := Vector2.ZERO if locked else Input.get_vector("move_left", "move_right", "move_forward", "move_back")
 	var move := global_transform.basis * Vector3(input_dir.x, 0.0, input_dir.y)
 	move.y = 0.0
-	var speed := RUN_SPEED if Input.is_action_pressed("sprint") else WALK_SPEED
+	var speed := RUN_SPEED if (Input.is_action_pressed("sprint") and not locked) else WALK_SPEED
 	var target_v := move * speed
 	velocity.x = move_toward(velocity.x, target_v.x, ACCEL * delta)
 	velocity.z = move_toward(velocity.z, target_v.z, ACCEL * delta)
 
 	if is_on_floor():
-		if Input.is_action_just_pressed("jump"):
+		if Input.is_action_just_pressed("jump") and not locked:
 			velocity.y = JUMP_VELOCITY
 	else:
 		velocity.y -= GRAVITY * delta
@@ -174,7 +177,7 @@ func _physics_process(delta: float) -> void:
 	_scan_tick += 1
 	if _scan_tick % 2 == 0:
 		_update_target()
-	if _target != null and is_instance_valid(_target) and Input.is_action_just_pressed("interact"):
+	if _target != null and is_instance_valid(_target) and Input.is_action_just_pressed("interact") and not locked:
 		_target.call("interact", self)
 
 
@@ -208,6 +211,20 @@ func _update_target() -> void:
 				best = null
 	_target = best
 	GameState.prompt = "" if best == null else str(best.call("get_prompt"))
+
+
+## Smoothly turn toward a world point (used in conversations).
+func face_point(p: Vector3, dur: float = 0.5) -> void:
+	var d := p - global_position
+	d.y = 0.0
+	if d.length() < 0.05:
+		return
+	var yaw := atan2(-d.x, -d.z)
+	var tw := create_tween()
+	tw.tween_property(self, "rotation:y", rotation.y + wrapf(yaw - rotation.y, -PI, PI), dur)
+	var tw2 := create_tween()
+	tw2.tween_property(head, "rotation:x", 0.0, dur)
+	_pitch = 0.0
 
 
 func set_driving(on: bool, veh: Node) -> void:

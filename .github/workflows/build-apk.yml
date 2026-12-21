@@ -9,7 +9,7 @@ on:
         description: "Texture resolution packed into the APK (4k = sharpest, 2k = smaller/faster)"
         type: choice
         options: ["4k", "2k"]
-        default: "4k"
+        default: "2k"
 
 env:
   GODOT_VERSION: "4.3"
@@ -81,7 +81,7 @@ jobs:
 
       - name: Select texture quality
         run: |
-          Q="${{ github.event.inputs.texture_quality || '4k' }}"
+          Q="${{ github.event.inputs.texture_quality || '2k' }}"
           if [ "$Q" = "2k" ]; then rm -rf assets/textures/4k; else rm -rf assets/textures/2k; fi
           echo "Texture set: $Q"
           du -sh assets/textures/*

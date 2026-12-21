@@ -32,6 +32,8 @@ for d in (os.path.join(TEX, "4k"), os.path.join(TEX, "2k"), os.path.join(TEX, "n
     os.makedirs(d, exist_ok=True)
 
 F32 = np.float32
+WEAR = 0.2   # set with --wear. 0 = clean new surfaces, 1 = decayed
+W = WEAR
 
 
 # ------------------------------------------------------------------ noise
@@ -137,8 +139,8 @@ def t_concrete(n, r):
     blot = fbm(n, 22, 4, r)
     grain = fbm(n, n // 4, 2, r)
     pores = sstep(0.80, 0.90, tnoise(n, n // 5, n // 5, r))
-    stain = sstep(0.55, 0.80, tnoise(n, 70, 5, r))
-    cr = blur(crack_mask(n, r, 7, True, 1), 2)
+    stain = sstep(0.55, 0.80, tnoise(n, 70, 5, r)) * W * 2
+    cr = blur(crack_mask(n, r, max(1, int(7 * W * 2)), True, 1), 2)
     white = r.random((n, n), dtype=F32)
     L = (0.42 + 0.35 * big) * (0.8 + 0.4 * blot) * (1 - 0.35 * stain) * (1 - 0.55 * pores) * (1 - 0.6 * cr)
     L += 0.08 * (grain - 0.5) + 0.03 * (white - 0.5)
@@ -147,7 +149,7 @@ def t_concrete(n, r):
 
 
 def t_plaster(n, r):
-    peel = sstep(0.67, 0.71, fbm(n, 5, 6, r) + 0.08 * fbm(n, n // 16, 2, r))
+    peel = sstep(0.67 + 0.12 * (1 - W), 0.71 + 0.12 * (1 - W), fbm(n, 5, 6, r) + 0.08 * fbm(n, n // 16, 2, r))
     big = fbm(n, 4, 4, r)
     grain = fbm(n, n // 6, 2, r)
     streak = sstep(0.55, 0.85, tnoise(n, 80, 5, r))
@@ -155,7 +157,7 @@ def t_plaster(n, r):
     mildew = sstep(0.55, 0.8, fbm(n, 10, 4, r)) * yy * yy
     top = 0.80 + 0.12 * big + 0.05 * (grain - 0.5)
     under = 0.55 + 0.2 * fbm(n, 12, 4, r)
-    L = (top * (1 - peel) + under * peel) * (1 - 0.14 * streak) * (1 - 0.4 * mildew)
+    L = (top * (1 - peel) + under * peel) * (1 - 0.14 * W * streak) * (1 - 0.4 * mildew)
     R = L * (1.0 - 0.0 * peel + 0.2 * peel) * (1 - 0.25 * mildew)
     G = L * (0.98 - 0.12 * peel) * (1 - 0.1 * mildew)
     B = L * (0.93 - 0.18 * peel) * (1 - 0.3 * mildew)
@@ -186,7 +188,7 @@ def _planks(n, r, count, paint_cover, wood_tone):
 
 
 def t_siding(n, r):
-    return _planks(n, r, 8, 0.88, (1.0, 0.82, 0.62))
+    return _planks(n, r, 8, min(0.99, 0.88 + 0.12 * (1 - W)), (1.0, 0.82, 0.62))
 
 
 def t_floor(n, r):
@@ -225,7 +227,7 @@ def t_brick(n, r):
     grain = fbm(n, n // 8, 2, r)
     lb = 0.45 + 0.35 * rv + 0.12 * fbm(n, 40, 4, r) + 0.06 * (grain - 0.5)
     lm = 0.78 + 0.12 * grain
-    soot = sstep(0.5, 0.8, tnoise(n, 80, 6, r)) * 0.15
+    soot = sstep(0.5, 0.8, tnoise(n, 80, 6, r)) * 0.15 * W
     L = (bm * lb + (1 - bm) * lm) * (1 - soot)
     R = L * (bm * 1.0 + (1 - bm) * 0.97)
     G = L * (bm * (0.82 + 0.12 * rv2) + (1 - bm) * 0.95)
@@ -242,8 +244,8 @@ def t_roof(n, r):
     curve = 0.82 + 0.18 * np.sin(np.pi * vx.astype(F32) / tw)
     rv = r.random(rows * per, dtype=F32)[bid]
     del bid, row, vy, vx
-    moss = sstep(0.64, 0.72, fbm(n, 6, 5, r))
-    streak = sstep(0.55, 0.85, tnoise(n, 90, 6, r)) * 0.2
+    moss = sstep(0.64 + 0.12 * (1 - W), 0.72 + 0.12 * (1 - W), fbm(n, 6, 5, r))
+    streak = sstep(0.55, 0.85, tnoise(n, 90, 6, r)) * 0.2 * W
     L = (0.35 + 0.3 * rv) * shade * curve * (0.8 + 0.4 * fbm(n, 30, 4, r)) * (1 - streak)
     alb = rgb(L * (1 - 0.3 * moss), L * (1 - 0.05 * moss), L * (1 - 0.45 * moss))
     return alb, shade * 0.6 + 0.2 * rv
@@ -253,8 +255,8 @@ def t_metal(n, r):
     xx = np.arange(n, dtype=F32)[None, :]
     prof = np.sin(2 * np.pi * 8 * xx / n)
     grain = fbm(n, n // 6, 3, r)
-    rust_m = sstep(0.55, 0.63, fbm(n, 5, 6, r) + 0.12 * (tnoise(n, n // 10, n // 10, r) - 0.5))
-    drip = sstep(0.55, 0.85, tnoise(n, 160, 5, r)) * sstep(0.3, 0.6, fbm(n, 4, 3, r))
+    rust_m = sstep(0.55 + 0.2 * (1 - W), 0.63 + 0.2 * (1 - W), fbm(n, 5, 6, r) + 0.12 * (tnoise(n, n // 10, n // 10, r) - 0.5))
+    drip = sstep(0.55, 0.85, tnoise(n, 160, 5, r)) * sstep(0.3, 0.6, fbm(n, 4, 3, r)) * W
     rust = np.clip(rust_m + 0.6 * drip, 0, 1)
     rl = 0.35 + 0.35 * fbm(n, 60, 4, r)
     Lm = (0.62 + 0.22 * prof + 0.1 * (grain - 0.5))
@@ -273,14 +275,14 @@ def t_asphalt(n, r):
     mid = fbm(n, 12, 5, r)
     L = 0.15 + 0.08 * mid + 0.05 * (fine - 0.5) + 0.28 * stones * (0.6 + 0.4 * fine)
     L = L + 0.03 * np.exp(-((xx - 0.28) / 0.06) ** 2) + 0.03 * np.exp(-((xx - 0.72) / 0.06) ** 2)
-    cr = blur(crack_mask(n, r, 5, True, 1), 1)
+    cr = blur(crack_mask(n, r, max(1, int(5 * W * 2)), True, 1), 1)
     L = L * (1 - 0.55 * cr)
     for _ in range(3):
         x0, y0 = int(r.integers(0, n // 2)), int(r.integers(0, n // 2))
         L[y0:y0 + n // 5, x0:x0 + n // 3] *= 0.92
     stain = sstep(0.68, 0.78, fbm(n, 5, 5, r))
-    L = L * (1 - 0.35 * stain)
-    wear = sstep(0.30, 0.55, fbm(n, 26, 5, r))
+    L = L * (1 - 0.35 * W * stain)
+    wear = sstep(0.12, 0.35, fbm(n, 26, 5, r))
     edge = (np.abs(xx - 0.065) < 0.013) | (np.abs(xx - 0.935) < 0.013)
     dash = ((yy * 2) % 1.0) < 0.5
     center = (np.abs(xx - 0.5) < 0.012) & dash
@@ -311,16 +313,16 @@ def t_leaves(n, r):
 
 def t_car(n, r):
     sun = fbm(n, 3, 4, r)
-    peel = sstep(0.64, 0.68, fbm(n, 6, 6, r))
+    peel = sstep(0.64 + 0.12 * (1 - W), 0.68 + 0.12 * (1 - W), fbm(n, 6, 6, r))
     core = fbm(n, 9, 6, r) + 0.2 * (fbm(n, n // 20, 3, r) - 0.5)
-    rust_m = sstep(0.66, 0.72, core)
-    bloom = sstep(0.60, 0.72, core)
+    rust_m = sstep(0.66 + 0.15 * (1 - W), 0.72 + 0.15 * (1 - W), core)
+    bloom = sstep(0.60 + 0.15 * (1 - W), 0.72 + 0.15 * (1 - W), core)
     orange = 0.5 * fbm(n, n // 10, 3, r) + 0.5 * tnoise(n, 40, 40, r)
     paint = 0.55 + 0.2 * sun + 0.04 * (fbm(n, n // 5, 2, r) - 0.5)
     paint = paint * (1 + 0.18 * peel)
-    sc = scratch_mask(n, r, 70)
+    sc = scratch_mask(n, r, max(4, int(70 * W)))
     paint = paint * (1 - 0.35 * sc) + 0.2 * sc * 0.0
-    dirt = np.clip(sstep(0.45, 0.8, tnoise(n, 110, 6, r)) * 0.35 + 0.15 * fbm(n, 14, 5, r), 0, 0.7)
+    dirt = np.clip((sstep(0.45, 0.8, tnoise(n, 110, 6, r)) * 0.35 + 0.15 * fbm(n, 14, 5, r)) * (0.4 + W), 0, 0.7)
     Rr = 0.62 + 0.2 * orange
     Gr = 0.30 + 0.12 * orange
     Br = 0.12 + 0.06 * orange
@@ -522,8 +524,67 @@ def make_door_sounds():
     print("door sounds done", flush=True)
 
 
+def make_story_sounds():
+    r = np.random.default_rng(5)
+    # music-box lullaby (loopable, 16 s)
+    sr = SR
+    notes = {"C5": 523.25, "D5": 587.33, "E5": 659.25, "G5": 783.99, "A5": 880.0, "C6": 1046.5, "G4": 392.0, "A4": 440.0}
+    melody = ["E5", "G5", "A5", "G5", "E5", "D5", "C5", "D5",
+              "E5", "G5", "A5", "C6", "A5", "G5", "E5", "G5",
+              "A5", "G5", "E5", "D5", "C5", "D5", "E5", "D5",
+              "C5", "A4", "G4", "A4", "C5", "D5", "C5", "C5"]
+    step = 0.5
+    n = int(sr * step * len(melody))
+    out = np.zeros(n)
+    for i, nm in enumerate(melody):
+        f = notes[nm]
+        m = int(sr * 1.6)
+        t = np.arange(m) / sr
+        tone = (np.sin(2 * np.pi * f * t) + 0.35 * np.sin(2 * np.pi * f * 2.01 * t) + 0.15 * np.sin(2 * np.pi * f * 3.97 * t)) * np.exp(-t * 3.2)
+        a = int(i * step * sr)
+        b = min(n, a + m)
+        out[a:b] += tone[: b - a] * 0.6
+        if a + m > n:   # wrap the tail so the loop is seamless
+            out[: a + m - n] += tone[b - a:] * 0.6
+    save_wav("lullaby", out, sr, 0.8)
+    # monster growl (1.6 s): low formant-ish rumble with irregular amplitude
+    n = int(SR * 1.6)
+    t = np.arange(n) / SR
+    f0 = 52 + 18 * np.sin(2 * np.pi * 3.0 * t) + 10 * fnoise(n, 0.5, 6, r)
+    ph = np.cumsum(2 * np.pi * f0 / SR)
+    g = sum((1.0 / k) * np.sin(k * ph) for k in range(1, 9))
+    g = g * (0.6 + 0.4 * np.abs(fnoise(n, 2, 14, r))) + 0.5 * fnoise(n, 200, 1200, r) * np.abs(fnoise(n, 3, 20, r))
+    g *= np.sin(np.pi * t / t[-1]) ** 0.5
+    save_wav("growl", np.tanh(g * 1.3), SR, 0.9)
+    # jump-scare sting (1.2 s): dissonant cluster + noise hit
+    n = int(SR * 1.2)
+    t = np.arange(n) / SR
+    st = sum(np.sin(2 * np.pi * f * t) for f in (233.1, 246.9, 311.1, 466.2, 622.3)) * np.exp(-t * 2.2)
+    st += 1.2 * fnoise(n, 400, 9000, r) * np.exp(-t * 9)
+    save_wav("scare", st, SR, 0.95)
+    # light switch click, window knock, shop door bell
+    n = int(SR * 0.12)
+    t = np.arange(n) / SR
+    save_wav("switch", fnoise(n, 1500, 8000, r) * np.exp(-t * 90) + 0.7 * np.sin(2 * np.pi * 900 * t) * np.exp(-t * 120), SR, 0.8)
+    n = int(SR * 0.9)
+    t = np.arange(n) / SR
+    k = np.zeros(n)
+    for t0 in (0.0, 0.28, 0.5):
+        i = int(t0 * SR)
+        m = int(0.2 * SR)
+        tt = np.arange(m) / SR
+        k[i:i + m] += (damped(tt, 110, 38) + 0.5 * damped(tt, 230, 55)) + 0.4 * fnoise(m, 300, 2500, r) * np.exp(-tt * 90)
+    save_wav("knock", k, SR, 0.9)
+    n = int(SR * 1.8)
+    t = np.arange(n) / SR
+    bell = (damped(t, 2093, 3.2) + 0.6 * damped(t, 3136, 4.0) + 0.4 * damped(t, 2637, 3.6)) * 0.5
+    save_wav("bell", bell, SR, 0.7)
+    print("story sounds done", flush=True)
+
+
 def make_audio():
     r = np.random.default_rng(42)
+    make_story_sounds()
     n = SR * 6
     rain = fnoise(n, 900, 9000, r, tilt=-0.2)
     mod = 0.8 + 0.2 * fnoise(n, 0.2, 12, r)
@@ -578,7 +639,9 @@ if __name__ == "__main__":
     ap.add_argument("what", choices=["textures", "audio", "all"])
     ap.add_argument("--only", default="")
     ap.add_argument("--size", type=int, default=4096)
+    ap.add_argument("--wear", type=float, default=0.2)
     a = ap.parse_args()
+    W = a.wear
     only = [s for s in a.only.split(",") if s]
     if a.what in ("textures", "all"):
         make_textures(only, a.size)

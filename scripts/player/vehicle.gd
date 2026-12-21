@@ -11,7 +11,7 @@ const MAX_SPEED := 30.0            # m/s (~108 km/h)
 const BRAKE_POWER := 22.0
 const CAR_DEFAULT := Vector3(38.0, 0.9, 7.0)
 
-var fuel: float = 0.0              # 0..1
+var fuel: float = 1.0              # 0..1 (full tank for the story)
 var driver: Node = null
 var speed_kmh: float = 0.0
 var interact_range: float = 4.2
@@ -180,23 +180,13 @@ func get_range() -> float:
 func get_prompt() -> String:
 	if driver != null:
 		return ""
-	if fuel <= 0.01:
-		return "Refuel car (use Fuel Can)" if GameState.has_item("fuel_can") else "Car (out of fuel)"
-	return "Drive"
+	return Loc.t("p_drive")
 
 
 func interact(p: Node) -> void:
 	if driver != null:
 		return
-	if fuel <= 0.01:
-		if GameState.has_item("fuel_can"):
-			GameState.remove_item("fuel_can")
-			fuel = 0.8 if not GameState.has_flag("car_fueled") else 0.5
-			AudioBank.play_3d(self, "pour", global_position, 0.0)
-			GameState.message.emit("You pour the fuel into the tank.")
-			GameState.set_flag("car_fueled")
-		else:
-			GameState.message.emit("The tank is empty. Find some fuel.")
+	if GameState.vehicle_gate.is_valid() and not GameState.vehicle_gate.call():
 		return
 	enter(p)
 
@@ -258,15 +248,20 @@ func _physics_process(delta: float) -> void:
 	var brk := Input.get_action_strength("brake")
 	var hb := Input.get_action_strength("handbrake")
 	var steer_in := Input.get_axis("move_left", "move_right")
+	if GameState.input_locked:
+		throttle = 0.0
+		brk = 0.6
+		steer_in = 0.0
+		hb = 0.0
 
 	if fuel <= 0.0:
 		throttle = 0.0
 		if not _was_empty:
 			_was_empty = true
-			GameState.message.emit("Out of fuel!")
+			GameState.message.emit(Loc.t("m_nofuel"))
 	else:
 		_was_empty = false
-		fuel = maxf(0.0, fuel - (0.0002 + 0.0022 * throttle) * delta)
+		fuel = maxf(0.0, fuel - (0.00005 + 0.0006 * throttle) * delta)
 
 	var force := 0.0
 	var brake_val := 0.0
@@ -300,11 +295,11 @@ func _physics_process(delta: float) -> void:
 		headlights.visible = not headlights.visible
 		_head_mat.emission_energy_multiplier = 2.0 if headlights.visible else 0.0
 
-	if _enter_cooldown <= 0.0 and Input.is_action_just_pressed("interact"):
+	if _enter_cooldown <= 0.0 and Input.is_action_just_pressed("interact") and not GameState.input_locked:
 		if speed_kmh < 20.0:
 			exit_vehicle()
 			return
-		GameState.message.emit("Slow down to get out.")
+		GameState.message.emit(Loc.t("m_slow"))
 
 	# flipped recovery
 	if global_transform.basis.y.dot(Vector3.UP) < 0.25:
@@ -314,11 +309,11 @@ func _physics_process(delta: float) -> void:
 			global_transform = Transform3D(Basis(Vector3.UP, _heading()), global_position + Vector3(0, 1.5, 0))
 			linear_velocity = Vector3.ZERO
 			angular_velocity = Vector3.ZERO
-			GameState.message.emit("Car flipped upright.")
+			GameState.message.emit(Loc.t("m_flip"))
 	else:
 		_flip_timer = 0.0
 
-	GameState.prompt = "Exit vehicle"
+	GameState.prompt = Loc.t("p_exit")
 	_update_camera(delta, false)
 
 

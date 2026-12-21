@@ -5,11 +5,11 @@ extends Interactable
 var pid: String = ""            # unique id (used by the save system)
 var kind: String = "coin"       # coin, key, note, can, bag
 var item_id: String = ""
-var item_name: String = ""
-var desc: String = ""
+var name_key: String = ""
+var desc_key: String = ""
 var is_clue: bool = false
-var clue_title: String = ""
-var clue_text: String = ""
+var title_key: String = ""
+var text_key: String = ""
 var set_flags: Array = []
 var glow: bool = false
 
@@ -22,11 +22,11 @@ func setup(d: Dictionary) -> void:
 	pid = d.get("pid", "")
 	kind = d.get("kind", "coin")
 	item_id = d.get("item_id", "")
-	item_name = d.get("name", "")
-	desc = d.get("desc", "")
+	name_key = d.get("name", "")
+	desc_key = d.get("desc", "")
 	is_clue = d.get("is_clue", false)
-	clue_title = d.get("title", "")
-	clue_text = d.get("text", "")
+	title_key = d.get("title", "")
+	text_key = d.get("text", "")
 	set_flags = d.get("flags", [])
 	glow = d.get("glow", false)
 	interact_range = 2.4
@@ -79,6 +79,19 @@ func _build_visual() -> void:
 			var tooth := BoxMesh.new()
 			tooth.size = Vector3(0.04, 0.07, 0.03)
 			_mesh(tooth, "brass", Vector3(0.09, 0.09, 0.0))
+		"toy":
+			var tb := BoxMesh.new()
+			tb.size = Vector3(0.2, 0.07, 0.1)
+			_mesh(tb, "fuelcan", Vector3(0, 0.07, 0))
+			var tc := BoxMesh.new()
+			tc.size = Vector3(0.09, 0.05, 0.08)
+			_mesh(tc, "paper", Vector3(0, 0.125, 0))
+			for wx in [-0.07, 0.07]:
+				var tw := CylinderMesh.new()
+				tw.top_radius = 0.03
+				tw.bottom_radius = 0.03
+				tw.height = 0.11
+				_mesh(tw, "rubber", Vector3(wx, 0.03, 0), Vector3(90, 0, 0))
 		"note":
 			var p := BoxMesh.new()
 			p.size = Vector3(0.28, 0.012, 0.2)
@@ -120,22 +133,19 @@ func interact_point() -> Vector3:
 
 func get_prompt() -> String:
 	if is_clue:
-		return "Read: %s" % clue_title
-	return "Take %s" % item_name
+		return "%s: %s" % [Loc.t("p_read"), Loc.t(title_key)]
+	return "%s %s" % [Loc.t("p_take"), Loc.t(name_key)]
 
 
 func interact(_player: Node) -> void:
 	if is_clue:
-		GameState.add_clue(item_id if item_id != "" else pid, clue_title, clue_text)
+		GameState.add_clue(item_id if item_id != "" else pid, title_key, text_key)
 		AudioBank.play_2d(self, "page", -4.0)
-		GameState.note_opened.emit(clue_title, clue_text)
+		GameState.note_opened.emit(Loc.t(title_key), Loc.t(text_key))
 	else:
-		GameState.add_item(item_id, item_name, desc)
+		GameState.add_item(item_id, name_key, desc_key)
 		AudioBank.play_2d(self, "pickup", -4.0)
-		if item_id == "coin":
-			GameState.message.emit("Old Coin (%d/%d)" % [GameState.item_count("coin"), GameState.COINS_TOTAL])
-		else:
-			GameState.message.emit("Picked up: %s" % item_name)
+		GameState.message.emit(Loc.t("m_picked") % Loc.t(name_key))
 	GameState.flags["picked_" + pid] = true
 	for f in set_flags:
 		GameState.set_flag(f)

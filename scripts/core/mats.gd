@@ -14,6 +14,7 @@ const NORMAL_NAMES: Array = ["grass", "concrete", "plaster", "wood_siding", "bri
 static var _cache: Dictionary = {}
 static var _tree_cache: Dictionary = {}
 static var _tier: String = ""
+static var _road_mat: ShaderMaterial
 
 const DEFS := {
 	"plaster_a": {"tex": "plaster", "col": Color(0.86, 0.8, 0.66)},
@@ -39,6 +40,11 @@ const DEFS := {
 	"barrier": {"tex": "car_paint", "col": Color(1.0, 0.55, 0.15), "rough": 0.7},
 	"road": {"tex": "asphalt", "col": Color(1, 1, 1), "rough": 0.38},
 	"terrain": {"tex": "grass", "col": Color(1, 1, 1), "rough": 1.0, "vertex": true},
+	"sand": {"col": Color(0.78, 0.68, 0.48), "rough": 1.0},
+	"water": {"col": Color(0.2, 0.35, 0.45), "rough": 0.05, "metal": 0.2},
+	"glass_clear": {"col": Color(0.7, 0.8, 0.9, 0.14), "rough": 0.05, "alpha": true},
+	"window_lit": {"col": Color(1.0, 0.85, 0.55), "emit": Color(1.0, 0.8, 0.45), "energy": 1.3},
+	"window_dark": {"col": Color(0.05, 0.07, 0.1), "rough": 0.15},
 	"bush": {"tex": "leaves", "col": Color(0.3, 0.5, 0.25), "rough": 1.0},
 	"lamp": {"col": Color(1, 0.85, 0.55), "emit": Color(1, 0.78, 0.4), "energy": 3.0},
 	"neon": {"col": Color(1, 0.3, 0.2), "emit": Color(1, 0.15, 0.1), "energy": 2.5},
@@ -100,6 +106,7 @@ static func tier() -> String:
 static func clear_cache() -> void:
 	_cache.clear()
 	_tree_cache.clear()
+	_road_mat = null
 
 
 static func _load_albedo(tex_name: String) -> Texture2D:
@@ -135,6 +142,8 @@ static func get_mat(key: String) -> StandardMaterial3D:
 		m.emission_energy_multiplier = float(d.get("energy", 1.5))
 	if d.get("vertex", false):
 		m.vertex_color_use_as_albedo = true
+	if d.get("alpha", false):
+		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	if FORCE_DOUBLE_SIDED:
 		m.cull_mode = BaseMaterial3D.CULL_DISABLED
 	_cache[key] = m
@@ -159,3 +168,95 @@ static func get_tree_mat(key: String) -> Material:
 		sm.set_shader_parameter("uv_scale", 1.5)
 	_tree_cache[key] = sm
 	return sm
+
+
+# ----------------------------------------------------------------- wet road
+const ROAD_SHADER := """
+shader_type spatial;
+uniform sampler2D albedo_tex : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D normal_tex : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform float wetness : hint_range(0.0, 1.0) = 0.9;
+uniform float ripple_strength = 1.0;
+
+varying vec3 wpos;
+
+float hash21(vec2 p) {
+    vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+    p3 += dot(p3, p3.yzx + 33.33);
+    return fract((p3.x + p3.y) * p3.z);
+}
+
+vec2 hash22(vec2 p) {
+    vec3 p3 = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973));
+    p3 += dot(p3, p3.yzx + 33.33);
+    return fract((p3.xx + p3.yz) * p3.zy);
+}
+
+float vnoise(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    float a = hash21(i);
+    float b = hash21(i + vec2(1.0, 0.0));
+    float c = hash21(i + vec2(0.0, 1.0));
+    float d = hash21(i + vec2(1.0, 1.0));
+    return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+}
+
+// expanding rain-drop rings
+vec2 ripples(vec2 p, float t) {
+    vec2 acc = vec2(0.0);
+    for (int i = 0; i < 2; i++) {
+        vec2 q = p * (3.0 + float(i) * 2.3) + vec2(float(i) * 7.7, float(i) * 3.1);
+        vec2 id = floor(q);
+        vec2 f = fract(q) - 0.5;
+        float h = hash21(id);
+        vec2 off = (hash22(id) - 0.5) * 0.5;
+        float ph = fract(t * 0.9 + h);
+        float d = length(f - off);
+        float rad = ph * 0.55;
+        float ring = sin((d - rad) * 38.0) * smoothstep(0.1, 0.0, abs(d - rad)) * (1.0 - ph);
+        acc += (f - off) / max(d, 0.001) * ring * step(0.4, h);
+    }
+    return acc;
+}
+
+void vertex() {
+    wpos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+}
+
+void fragment() {
+    vec3 alb = texture(albedo_tex, UV).rgb;
+    vec3 nrm = texture(normal_tex, UV).xyz * 2.0 - 1.0;
+    float puddle = smoothstep(0.5, 0.64, vnoise(wpos.xz * 0.18) * 0.65 + vnoise(wpos.xz * 0.7) * 0.35);
+    float wet = clamp(wetness * (0.5 + 0.5 * puddle), 0.0, 1.0);
+    vec2 rp = ripples(wpos.xz, TIME) * ripple_strength * wetness * puddle;
+    nrm.xy = mix(nrm.xy, nrm.xy * 0.25, puddle * wetness) + rp * 0.35;
+    NORMAL_MAP = normalize(nrm) * 0.5 + 0.5;
+    ALBEDO = alb * mix(1.0, 0.55, wetness * 0.7) * mix(1.0, 0.65, puddle * wetness);
+    ROUGHNESS = mix(0.55, 0.05, clamp(wet * 1.3, 0.0, 1.0));
+    SPECULAR = mix(0.5, 1.0, wetness);
+}
+"""
+
+
+static func get_road_mat() -> ShaderMaterial:
+	if _road_mat != null:
+		return _road_mat
+	var sm := ShaderMaterial.new()
+	var sh := Shader.new()
+	sh.code = ROAD_SHADER
+	sm.shader = sh
+	var t := _load_albedo("asphalt")
+	if t != null:
+		sm.set_shader_parameter("albedo_tex", t)
+	var npath := "res://assets/textures/normal/asphalt_n.jpg"
+	if ResourceLoader.exists(npath):
+		sm.set_shader_parameter("normal_tex", load(npath))
+	_road_mat = sm
+	return sm
+
+
+## 0 = dry road, 1 = soaked road with puddles and ripples
+static func set_wetness(w: float) -> void:
+	get_road_mat().set_shader_parameter("wetness", w)

@@ -1,27 +1,40 @@
 extends Node
-## Autoload "GameState": inventory, clues, missions, flags, save/load and input map.
+## Autoload "GameState": missions, inventory, clues, flags, save/load, settings, input map.
 
 signal inventory_changed
 signal mission_changed
 signal message(text: String)
 signal note_opened(title: String, body: String)
 signal ending_reached
+signal flag_changed(flag: String)
+signal prop_used(event: String)
+signal npc_talked(id: String)
+signal creature_caught
+signal language_changed
 
 const SAVE_PATH := "user://last_stop_save.json"
+const SETTINGS_PATH := "user://settings.cfg"
 
-## Ordered mission chain. A step completes when its flag is set.
+## Ordered story chain. A step completes when its flag is set. "text" is a Loc key.
 const MISSIONS: Array = [
-	{"text": "Find fuel for your car. Search the gas station garage.", "flag": "fuel_can_taken", "marker": "fuel_can"},
-	{"text": "Pour the fuel into your car (stand next to it and press USE).", "flag": "car_fueled", "marker": "car"},
-	{"text": "Find the Station Office key. The mechanic's note mentions the yellow house on Elm Street.", "flag": "office_key_taken", "marker": "office_key"},
-	{"text": "Unlock the door of the gas station office.", "flag": "office_open", "marker": "office_door"},
-	{"text": "Search the office for clues.", "flag": "chapel_key_taken", "marker": "chapel_key"},
-	{"text": "Go to the chapel at the north-west edge of town and unlock it.", "flag": "chapel_open", "marker": "chapel_door"},
-	{"text": "Search the chapel.", "flag": "found_backpack", "marker": "backpack"},
-	{"text": "Follow the east road to the old bus stop: LAST STOP.", "flag": "reached_last_stop", "marker": "last_stop"},
+	{"text": "obj_toy", "flag": "got_toy", "marker": "toy"},
+	{"text": "obj_drawing", "flag": "got_drawing", "marker": "school"},
+	{"text": "obj_baker", "flag": "talked_baker", "marker": "baker"},
+	{"text": "obj_old", "flag": "talked_old", "marker": "old"},
+	{"text": "obj_sign", "flag": "found_sign", "marker": "sign"},
+	{"text": "obj_shop", "flag": "talked_shopkeeper", "marker": "shop"},
+	{"text": "obj_room", "flag": "in_room7", "marker": "room7"},
+	{"text": "obj_light", "flag": "light_sequence_done", "marker": "switch"},
+	{"text": "obj_sing", "flag": "wardrobe_open", "marker": "wardrobe"},
+	{"text": "obj_key", "flag": "got_staff_key", "marker": "desk"},
+	{"text": "obj_gen", "flag": "gen_room_open", "marker": "gen_door"},
+	{"text": "obj_cellkey", "flag": "got_cell_key", "marker": "cell_key"},
+	{"text": "obj_adam", "flag": "found_adam", "marker": "cell"},
+	{"text": "obj_generator", "flag": "generator_on", "marker": "generator"},
+	{"text": "obj_escape", "flag": "left_hotel", "marker": "hotel_door"},
+	{"text": "obj_car", "flag": "in_car_with_adam", "marker": "car"},
+	{"text": "obj_exit", "flag": "escaped", "marker": "exit"},
 ]
-
-const COINS_TOTAL := 8
 
 var items: Dictionary = {}
 var clues: Array = []
@@ -29,14 +42,18 @@ var flags: Dictionary = {}
 var mission_index: int = 0
 var play_time: float = 0.0
 
-var rain_enabled: bool = true
+var rain_enabled: bool = false
 var show_fps: bool = true
-var quality: int = 1   # 0 low, 1 medium, 2 high
+var fx_level: int = 2          # 0 off, 1 light, 2 full post-process shader
+var quality: int = 1           # 0 low, 1 medium, 2 high
+var voices_on: bool = true
+var input_locked: bool = false
 
-var markers: Dictionary = {}       # marker id -> Vector3 (objective waypoints)
-var pending_load: Dictionary = {}  # filled by load_game(), consumed by game.gd
-var prompt: String = ""            # interaction prompt shown by the HUD
+var markers: Dictionary = {}       # marker id -> Vector3
+var pending_load: Dictionary = {}
+var prompt: String = ""
 var look_accum: Vector2 = Vector2.ZERO
+var vehicle_gate: Callable = Callable()   # story hook: may the player get in the car?
 
 var player: Node = null
 var vehicle: Node = null
@@ -45,8 +62,42 @@ var vehicle: Node = null
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	_register_inputs()
+	_load_settings()
 
 
+# ---------------------------------------------------------------- settings
+func _load_settings() -> void:
+	var cf := ConfigFile.new()
+	if cf.load(SETTINGS_PATH) == OK:
+		Loc.lang = str(cf.get_value("game", "lang", _default_lang()))
+		voices_on = bool(cf.get_value("game", "voices", true))
+		quality = int(cf.get_value("game", "quality", 1))
+		fx_level = int(cf.get_value("game", "fx", 2))
+	else:
+		Loc.lang = _default_lang()
+
+
+func _default_lang() -> String:
+	var l := OS.get_locale_language()
+	return l if Loc.LANGS.has(l) else "en"
+
+
+func save_settings() -> void:
+	var cf := ConfigFile.new()
+	cf.set_value("game", "lang", Loc.lang)
+	cf.set_value("game", "voices", voices_on)
+	cf.set_value("game", "quality", quality)
+	cf.set_value("game", "fx", fx_level)
+	cf.save(SETTINGS_PATH)
+
+
+func set_language(l: String) -> void:
+	Loc.lang = l
+	save_settings()
+	language_changed.emit()
+
+
+# ------------------------------------------------------------------ input
 const PAD_LOOK_SPEED := 520.0   # "pixels per second" at full right-stick deflection
 
 
@@ -59,9 +110,7 @@ func _process(delta: float) -> void:
 		look_accum += v * v.length() * PAD_LOOK_SPEED * delta
 
 
-# ------------------------------------------------------------------ input
 func _register_inputs() -> void:
-	# keyboard
 	_add_action("move_forward", [KEY_W, KEY_UP])
 	_add_action("move_back", [KEY_S, KEY_DOWN])
 	_add_action("move_left", [KEY_A, KEY_LEFT])
@@ -79,8 +128,6 @@ func _register_inputs() -> void:
 	_add_action("look_right", [])
 	_add_action("look_up", [])
 	_add_action("look_down", [])
-	# game pad (Xbox / PlayStation / generic): left stick move+steer, right stick look,
-	# RT gas, LT brake, A jump / handbrake, X use, Y flashlight, LB run, Start pause, Back journal
 	_add_axis("move_left", JOY_AXIS_LEFT_X, -1.0)
 	_add_axis("move_right", JOY_AXIS_LEFT_X, 1.0)
 	_add_axis("move_forward", JOY_AXIS_LEFT_Y, -1.0)
@@ -145,6 +192,8 @@ func new_game() -> void:
 	pending_load = {}
 	prompt = ""
 	look_accum = Vector2.ZERO
+	input_locked = false
+	vehicle_gate = Callable()
 
 
 func current_mission() -> Dictionary:
@@ -161,6 +210,7 @@ func set_flag(flag: String) -> void:
 	if has_flag(flag):
 		return
 	flags[flag] = true
+	flag_changed.emit(flag)
 	_check_missions()
 
 
@@ -174,15 +224,15 @@ func _check_missions() -> void:
 		if mission_index >= MISSIONS.size():
 			ending_reached.emit()
 		else:
-			message.emit("Objective complete")
+			message.emit("ui_objdone")
 
 
 # ---------------------------------------------------------------- inventory
-func add_item(id: String, item_name: String, desc: String, count: int = 1) -> void:
+func add_item(id: String, name_key: String, desc_key: String, count: int = 1) -> void:
 	if items.has(id):
 		items[id]["count"] = int(items[id]["count"]) + count
 	else:
-		items[id] = {"name": item_name, "desc": desc, "count": count}
+		items[id] = {"name": name_key, "desc": desc_key, "count": count}
 	inventory_changed.emit()
 
 
@@ -191,9 +241,7 @@ func has_item(id: String) -> bool:
 
 
 func item_count(id: String) -> int:
-	if not items.has(id):
-		return 0
-	return int(items[id]["count"])
+	return int(items[id]["count"]) if items.has(id) else 0
 
 
 func remove_item(id: String, count: int = 1) -> void:
@@ -205,11 +253,11 @@ func remove_item(id: String, count: int = 1) -> void:
 	inventory_changed.emit()
 
 
-func add_clue(id: String, title: String, text: String) -> void:
+func add_clue(id: String, title_key: String, text_key: String) -> void:
 	for c in clues:
 		if c["id"] == id:
 			return
-	clues.append({"id": id, "title": title, "text": text})
+	clues.append({"id": id, "title": title_key, "text": text_key})
 	inventory_changed.emit()
 
 
@@ -220,14 +268,13 @@ func has_save() -> bool:
 
 func save_game() -> bool:
 	var data := {
-		"version": 1,
+		"version": 3,
 		"items": items,
 		"clues": clues,
 		"flags": flags,
 		"mission_index": mission_index,
 		"play_time": play_time,
 		"rain": rain_enabled,
-		"quality": quality,
 	}
 	if player != null and is_instance_valid(player) and player.has_method("get_save_data"):
 		data["player"] = player.call("get_save_data")
@@ -235,7 +282,6 @@ func save_game() -> bool:
 		data["vehicle"] = vehicle.call("get_save_data")
 	var f := FileAccess.open(SAVE_PATH, FileAccess.WRITE)
 	if f == null:
-		push_warning("LAST STOP: could not open save file for writing")
 		return false
 	f.store_string(JSON.stringify(data))
 	f.close()
@@ -253,6 +299,8 @@ func load_game() -> bool:
 	if typeof(parsed) != TYPE_DICTIONARY:
 		return false
 	var d: Dictionary = parsed
+	if int(d.get("version", 1)) < 3:
+		return false      # saves from the older (abandoned-town) version are not compatible
 	new_game()
 	items = d.get("items", {})
 	for k in items.keys():
@@ -261,7 +309,6 @@ func load_game() -> bool:
 	flags = d.get("flags", {})
 	mission_index = int(d.get("mission_index", 0))
 	play_time = float(d.get("play_time", 0.0))
-	rain_enabled = bool(d.get("rain", true))
-	quality = int(d.get("quality", 1))
+	rain_enabled = bool(d.get("rain", false))
 	pending_load = d
 	return true

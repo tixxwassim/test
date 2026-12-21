@@ -4,8 +4,7 @@ extends Interactable
 
 var door_id: String = ""
 var required_item: String = ""     # empty = never locked
-var required_name: String = "a key"
-var locked_hint: String = "It's locked."
+var locked_hint: String = "m_locked"      # Loc key shown when locked and no key
 var unlock_flag: String = ""       # mission flag set when the door is unlocked
 var width: float = 1.1
 var height: float = 2.1
@@ -57,9 +56,9 @@ func interact_point() -> Vector3:
 func get_prompt() -> String:
 	if not unlocked:
 		if GameState.has_item(required_item):
-			return "Unlock door"
-		return "Locked door"
-	return "Close door" if is_open else "Open door"
+			return Loc.t("p_unlock")
+		return Loc.t("p_locked")
+	return Loc.t("p_close") if is_open else Loc.t("p_open")
 
 
 func interact(_player: Node) -> void:
@@ -68,12 +67,12 @@ func interact(_player: Node) -> void:
 			unlocked = true
 			GameState.flags["door_%s_unlocked" % door_id] = true
 			AudioBank.play_3d(self, "unlock", global_position, 0.0)
-			GameState.message.emit("Unlocked.")
+			GameState.message.emit(Loc.t("m_unlocked"))
 			if unlock_flag != "":
 				GameState.set_flag(unlock_flag)
 		else:
 			AudioBank.play_3d(self, "locked", global_position, 2.0)
-			GameState.message.emit(locked_hint)
+			GameState.message.emit(Loc.t(locked_hint))
 			return
 	_set_open(not is_open)
 

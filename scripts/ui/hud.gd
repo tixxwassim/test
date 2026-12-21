@@ -1,24 +1,25 @@
 class_name HUD
 extends CanvasLayer
-## All in-game UI: objective, prompts, toasts, objective marker, journal/inventory,
-## note reader, pause menu, ending screen, plus the TouchControls layer.
+## All in-game UI (localized): objective + marker, prompts, toasts, journal, note reader,
+## pause menu (graphics, rain, shader FX, FPS, voices, language), ending screen, touch controls.
 
 signal quality_changed
 signal rain_toggled(on: bool)
+signal fx_changed
 
 var touch: TouchControls
 
 var _root: Control
-var _mission_panel: PanelContainer
 var _mission_label: Label
 var _dist_label: Label
 var _prompt: Label
 var _toast: Label
 var _drive_label: Label
+var _fps_label: Label
 var _marker_box: Control
 var _marker_dist: Label
 var _loading: ColorRect
-
+var _loading_lbl: Label
 var _inv_panel: Control
 var _inv_items: Label
 var _inv_clues: Label
@@ -26,21 +27,26 @@ var _note_panel: Control
 var _note_title: Label
 var _note_body: Label
 var _pause_panel: Control
-var _quality_btn: Button
-var _rain_btn: Button
-var _fps_btn: Button
-var _fps_label: Label
-var _fps_t: float = 0.0
 var _end_panel: Control
+var _end_text: Label
+var _btn_gfx: Button
+var _btn_rain: Button
+var _btn_fx: Button
+var _btn_fps: Button
+var _btn_voice: Button
+var _btn_lang: Button
 
+var _static: Dictionary = {}      # node -> Loc key (text refreshed on language change)
 var _open_panel: Control = null
 var _toast_tween: Tween
+var _fps_t: float = 0.0
 var _ready_done: bool = false
 
 
 func _ready() -> void:
 	layer = 10
 	process_mode = Node.PROCESS_MODE_ALWAYS
+	add_to_group("hud")
 	var theme := Theme.new()
 	theme.default_font_size = 24
 	_root = Control.new()
@@ -48,7 +54,6 @@ func _ready() -> void:
 	_root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_root)
-
 	touch = TouchControls.new()
 	_root.add_child(touch)
 	_build_hud()
@@ -71,6 +76,12 @@ func _label(text: String, size: int, col: Color = Color.WHITE) -> Label:
 	return l
 
 
+func _reg(l: Label, key: String) -> Label:
+	_static[l] = key
+	l.text = Loc.t(key)
+	return l
+
+
 func _style(alpha: float = 0.6) -> StyleBoxFlat:
 	var sb := StyleBoxFlat.new()
 	sb.bg_color = Color(0.03, 0.05, 0.08, alpha)
@@ -81,11 +92,13 @@ func _style(alpha: float = 0.6) -> StyleBoxFlat:
 	return sb
 
 
-func _button(text: String, cb: Callable) -> Button:
+func _button(key: String, cb: Callable) -> Button:
 	var b := Button.new()
-	b.text = text
-	b.custom_minimum_size = Vector2(340, 62)
-	b.add_theme_font_size_override("font_size", 26)
+	b.text = Loc.t(key) if key != "" else ""
+	if key != "":
+		_static[b] = key
+	b.custom_minimum_size = Vector2(320, 58)
+	b.add_theme_font_size_override("font_size", 24)
 	b.pressed.connect(cb)
 	return b
 
@@ -105,32 +118,31 @@ func _make_overlay() -> Array:
 	pc.add_theme_stylebox_override("panel", _style(0.92))
 	cc.add_child(pc)
 	var vb := VBoxContainer.new()
-	vb.add_theme_constant_override("separation", 14)
+	vb.add_theme_constant_override("separation", 12)
 	pc.add_child(vb)
 	_root.add_child(ov)
 	return [ov, vb]
 
 
 func _build_hud() -> void:
-	_mission_panel = PanelContainer.new()
-	_mission_panel.add_theme_stylebox_override("panel", _style(0.5))
-	_mission_panel.position = Vector2(16, 16)
-	_mission_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_root.add_child(_mission_panel)
+	var mp := PanelContainer.new()
+	mp.add_theme_stylebox_override("panel", _style(0.5))
+	mp.position = Vector2(16, 16)
+	mp.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_root.add_child(mp)
 	var vb := VBoxContainer.new()
-	_mission_panel.add_child(vb)
-	var head := _label("OBJECTIVE", 16, Color(0.95, 0.75, 0.35))
-	vb.add_child(head)
-	_mission_label = _label("", 22)
-	_mission_label.custom_minimum_size = Vector2(420, 0)
+	mp.add_child(vb)
+	vb.add_child(_reg(_label("", 16, Color(0.95, 0.75, 0.35)), "ui_objective"))
+	_mission_label = _label("", 21)
+	_mission_label.custom_minimum_size = Vector2(430, 0)
 	_mission_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	vb.add_child(_mission_label)
-	_dist_label = _label("", 18, Color(0.75, 0.8, 0.9))
+	_dist_label = _label("", 17, Color(0.75, 0.8, 0.9))
 	vb.add_child(_dist_label)
 
 	var dot := ColorRect.new()
-	dot.color = Color(1, 1, 1, 0.7)
-	dot.custom_minimum_size = Vector2(6, 6)
+	dot.color = Color(1, 1, 1, 0.6)
+	dot.custom_minimum_size = Vector2(5, 5)
 	dot.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_root.add_child(dot)
 	dot.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
@@ -168,8 +180,8 @@ func _build_hud() -> void:
 	diamond.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_marker_box.add_child(diamond)
 	_marker_dist = _label("", 18, Color(1.0, 0.85, 0.4))
-	_marker_dist.custom_minimum_size = Vector2(100, 0)
-	_marker_dist.position = Vector2(-50, 12)
+	_marker_dist.custom_minimum_size = Vector2(120, 0)
+	_marker_dist.position = Vector2(-60, 12)
 	_marker_dist.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_marker_box.add_child(_marker_dist)
 
@@ -178,28 +190,28 @@ func _build_inventory() -> void:
 	var parts := _make_overlay()
 	_inv_panel = parts[0]
 	var vb: VBoxContainer = parts[1]
-	vb.add_child(_label("JOURNAL & INVENTORY", 30, Color(0.95, 0.75, 0.35)))
+	vb.add_child(_reg(_label("", 30, Color(0.95, 0.75, 0.35)), "ui_journal"))
 	var hb := HBoxContainer.new()
 	hb.add_theme_constant_override("separation", 30)
 	vb.add_child(hb)
 	var left := VBoxContainer.new()
 	left.custom_minimum_size = Vector2(280, 0)
-	left.add_child(_label("ITEMS", 18, Color(0.7, 0.75, 0.85)))
+	left.add_child(_reg(_label("", 18, Color(0.7, 0.75, 0.85)), "ui_items"))
 	_inv_items = _label("", 22)
 	_inv_items.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	left.add_child(_inv_items)
 	hb.add_child(left)
 	var right := VBoxContainer.new()
-	right.add_child(_label("CLUES", 18, Color(0.7, 0.75, 0.85)))
+	right.add_child(_reg(_label("", 18, Color(0.7, 0.75, 0.85)), "ui_clues"))
 	var sc := ScrollContainer.new()
-	sc.custom_minimum_size = Vector2(520, 300)
+	sc.custom_minimum_size = Vector2(520, 280)
 	right.add_child(sc)
 	_inv_clues = _label("", 20)
 	_inv_clues.custom_minimum_size = Vector2(500, 0)
 	_inv_clues.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	sc.add_child(_inv_clues)
 	hb.add_child(right)
-	vb.add_child(_button("CLOSE", _close_panel))
+	vb.add_child(_button("ui_close", _close_panel))
 
 
 func _build_note() -> void:
@@ -208,28 +220,35 @@ func _build_note() -> void:
 	var vb: VBoxContainer = parts[1]
 	_note_title = _label("", 30, Color(0.95, 0.75, 0.35))
 	vb.add_child(_note_title)
-	_note_body = _label("", 24)
-	_note_body.custom_minimum_size = Vector2(620, 0)
+	_note_body = _label("", 23)
+	_note_body.custom_minimum_size = Vector2(640, 0)
 	_note_body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	vb.add_child(_note_body)
-	vb.add_child(_button("CLOSE", _close_panel))
+	vb.add_child(_button("ui_close", _close_panel))
 
 
 func _build_pause() -> void:
 	var parts := _make_overlay()
 	_pause_panel = parts[0]
 	var vb: VBoxContainer = parts[1]
-	vb.add_child(_label("PAUSED", 36, Color(0.95, 0.75, 0.35)))
-	vb.add_child(_button("RESUME", _close_panel))
-	vb.add_child(_button("SAVE GAME", _on_save))
-	vb.add_child(_button("LOAD GAME", _on_load))
-	_quality_btn = _button("", _on_quality)
-	vb.add_child(_quality_btn)
-	_rain_btn = _button("", _on_rain)
-	vb.add_child(_rain_btn)
-	_fps_btn = _button("", _on_fps)
-	vb.add_child(_fps_btn)
-	vb.add_child(_button("MAIN MENU", _on_main_menu))
+	vb.add_child(_reg(_label("", 34, Color(0.95, 0.75, 0.35)), "ui_paused"))
+	var grid := GridContainer.new()
+	grid.columns = 2
+	grid.add_theme_constant_override("h_separation", 12)
+	grid.add_theme_constant_override("v_separation", 10)
+	vb.add_child(grid)
+	grid.add_child(_button("ui_resume", _close_panel))
+	grid.add_child(_button("ui_menu", _on_main_menu))
+	grid.add_child(_button("ui_save", _on_save))
+	grid.add_child(_button("ui_load", _on_load))
+	_btn_gfx = _button("", _on_quality)
+	_btn_rain = _button("", _on_rain)
+	_btn_fx = _button("", _on_fx)
+	_btn_fps = _button("", _on_fps)
+	_btn_voice = _button("", _on_voice)
+	_btn_lang = _button("", _on_lang)
+	for b in [_btn_gfx, _btn_rain, _btn_fx, _btn_fps, _btn_voice, _btn_lang]:
+		grid.add_child(b)
 
 
 func _build_ending() -> void:
@@ -237,12 +256,12 @@ func _build_ending() -> void:
 	_end_panel = parts[0]
 	var vb: VBoxContainer = parts[1]
 	vb.add_child(_label("LAST STOP", 44, Color(0.95, 0.75, 0.35)))
-	var txt := _label("The road ends at an old bus stop. A single bus waits with its doors open, engine ticking as if it had just stopped. On the seat lies Eli's scarf, still warm. The headlights come on. Behind you, the lights of the town go out one by one.\n\nEND OF CHAPTER ONE", 24)
-	txt.custom_minimum_size = Vector2(620, 0)
-	txt.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	vb.add_child(txt)
-	vb.add_child(_button("KEEP EXPLORING", _close_panel))
-	vb.add_child(_button("MAIN MENU", _on_main_menu))
+	_end_text = _label("", 23)
+	_end_text.custom_minimum_size = Vector2(660, 0)
+	_end_text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	vb.add_child(_end_text)
+	vb.add_child(_button("ui_keep", _close_panel))
+	vb.add_child(_button("ui_menu", _on_main_menu))
 
 
 func _build_toast_and_loading() -> void:
@@ -253,15 +272,14 @@ func _build_toast_and_loading() -> void:
 	_toast.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_toast.modulate.a = 0.0
 	_root.add_child(_toast)
-
 	_loading = ColorRect.new()
 	_loading.color = Color(0.02, 0.03, 0.05, 1)
 	_loading.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	var l := _label("LAST STOP\nLoading...", 40, Color(0.95, 0.75, 0.35))
-	l.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	_loading.add_child(l)
+	_loading_lbl = _label("LAST STOP\n" + Loc.t("ui_loading"), 40, Color(0.95, 0.75, 0.35))
+	_loading_lbl.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_loading_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_loading_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_loading.add_child(_loading_lbl)
 	_root.add_child(_loading)
 
 
@@ -273,29 +291,47 @@ func show_loading(on: bool) -> void:
 		touch.set_active(not on)
 
 
+## Cinematics hide / show the HUD.
+func hide_ui() -> void:
+	_root.visible = false
+
+
+func show_ui() -> void:
+	_root.visible = true
+
+
 func setup() -> void:
 	GameState.message.connect(_on_message)
 	GameState.mission_changed.connect(_refresh_mission)
 	GameState.note_opened.connect(_on_note)
 	GameState.ending_reached.connect(_on_ending)
+	GameState.language_changed.connect(_refresh_texts)
+	_refresh_texts()
+	_ready_done = true
+
+
+func _refresh_texts() -> void:
+	for n in _static.keys():
+		n.text = Loc.t(_static[n])
 	_refresh_mission()
 	_update_settings_labels()
-	_ready_done = true
+	touch.queue_redraw()
 
 
 func _refresh_mission() -> void:
 	var m := GameState.current_mission()
-	if m.is_empty():
-		_mission_label.text = "Chapter complete. Explore freely."
-	else:
-		_mission_label.text = str(m["text"])
+	_mission_label.text = Loc.t("ui_done") if m.is_empty() else Loc.t(str(m["text"]))
 
 
 func _update_settings_labels() -> void:
-	var names: Array = ["Low", "Medium", "High"]
-	_quality_btn.text = "GRAPHICS: %s" % names[GameState.quality]
-	_rain_btn.text = "RAIN: %s" % ("ON" if GameState.rain_enabled else "OFF")
-	_fps_btn.text = "FPS COUNTER: %s" % ("ON" if GameState.show_fps else "OFF")
+	var gq: Array = ["ui_low", "ui_med", "ui_high"]
+	var fxn: Array = ["ui_fx_off", "ui_fx_light", "ui_fx_full"]
+	_btn_gfx.text = Loc.t("ui_gfx") % Loc.t(gq[GameState.quality])
+	_btn_rain.text = Loc.t("ui_rain") % Loc.t("ui_on" if GameState.rain_enabled else "ui_off")
+	_btn_fx.text = Loc.t("ui_fx") % Loc.t(fxn[GameState.fx_level])
+	_btn_fps.text = Loc.t("ui_fps") % Loc.t("ui_on" if GameState.show_fps else "ui_off")
+	_btn_voice.text = Loc.t("ui_voice") % Loc.t("ui_on" if GameState.voices_on else "ui_off")
+	_btn_lang.text = Loc.t("ui_lang") % str(Loc.LANG_NAMES[Loc.lang])
 	_fps_label.visible = GameState.show_fps
 
 
@@ -308,17 +344,18 @@ func _process(delta: float) -> void:
 	if driving != touch.driving:
 		touch.set_driving(driving)
 	var menu := _open_panel != null
-	_prompt.text = "" if menu else GameState.prompt
+	_prompt.text = "" if (menu or GameState.input_locked) else GameState.prompt
 	if driving:
-		_drive_label.text = "%d km/h    Fuel %d%%" % [int(veh.get("speed_kmh")), int(float(veh.get("fuel")) * 100.0)]
+		_drive_label.text = "%d km/h" % int(veh.get("speed_kmh"))
 	else:
 		_drive_label.text = ""
 	_update_marker(menu)
 	_fps_t -= delta
 	if _fps_t <= 0.0 and GameState.show_fps:
 		_fps_t = 0.5
-		_fps_label.text = "%d FPS   (3D res %d%%)" % [Engine.get_frames_per_second(), int(get_viewport().scaling_3d_scale * 100.0)]
-
+		_fps_label.text = "%d FPS   (3D %d%%)" % [Engine.get_frames_per_second(), int(get_viewport().scaling_3d_scale * 100.0)]
+	if GameState.input_locked and _open_panel == null:
+		return
 	if Input.is_action_just_pressed("pause"):
 		_toggle_pause()
 	elif _open_panel != null and Input.is_action_just_pressed("ui_cancel"):
@@ -334,7 +371,7 @@ func _process(delta: float) -> void:
 func _update_marker(menu: bool) -> void:
 	var m := GameState.current_mission()
 	var cam := get_viewport().get_camera_3d()
-	if m.is_empty() or menu or cam == null or not GameState.markers.has(m["marker"]):
+	if m.is_empty() or menu or GameState.input_locked or cam == null or not GameState.markers.has(m["marker"]):
 		_marker_box.visible = false
 		_dist_label.text = ""
 		return
@@ -348,7 +385,7 @@ func _update_marker(menu: bool) -> void:
 	_marker_box.position = sp
 	_marker_box.visible = true
 	_marker_dist.text = "%d m" % int(dist)
-	_dist_label.text = "%d m away" % int(dist)
+	_dist_label.text = Loc.t("ui_away") % int(dist)
 
 
 func _notification(what: int) -> void:
@@ -403,15 +440,12 @@ func _refresh_inventory() -> void:
 	var s := ""
 	for id in GameState.items.keys():
 		var it: Dictionary = GameState.items[id]
-		if id == "coin":
-			s += "Old Coins  %d/%d\n" % [int(it["count"]), GameState.COINS_TOTAL]
-		else:
-			s += "%s  x%d\n   %s\n" % [it["name"], int(it["count"]), it["desc"]]
-	_inv_items.text = s if s != "" else "(empty)"
+		s += "%s\n   %s\n" % [Loc.t(str(it["name"])), Loc.t(str(it["desc"]))]
+	_inv_items.text = s if s != "" else Loc.t("ui_empty")
 	var c := ""
 	for clue in GameState.clues:
-		c += "%s\n%s\n\n" % [str(clue["title"]).to_upper(), clue["text"]]
-	_inv_clues.text = c if c != "" else "(no clues yet)"
+		c += "%s\n%s\n\n" % [Loc.t(str(clue["title"])).to_upper(), Loc.t(str(clue["text"]))]
+	_inv_clues.text = c if c != "" else Loc.t("ui_noclues")
 
 
 func _on_note(title: String, body: String) -> void:
@@ -421,12 +455,13 @@ func _on_note(title: String, body: String) -> void:
 
 
 func _on_ending() -> void:
-	await get_tree().create_timer(1.5).timeout
+	await get_tree().create_timer(1.0).timeout
+	_end_text.text = Loc.t("ending_text")
 	_open(_end_panel)
 
 
 func _on_message(t: String) -> void:
-	_toast.text = t
+	_toast.text = Loc.t(t) if Loc.S.has(t) else t
 	_toast.modulate.a = 1.0
 	if _toast_tween != null and _toast_tween.is_valid():
 		_toast_tween.kill()
@@ -437,22 +472,21 @@ func _on_message(t: String) -> void:
 
 # ===================================================== pause menu actions
 func _on_save() -> void:
-	if GameState.save_game():
-		_on_message("Game saved.")
-	else:
-		_on_message("Could not save.")
+	_on_message("ui_saved" if GameState.save_game() else "ui_cantsave")
 
 
 func _on_load() -> void:
 	if GameState.load_game():
 		_close_panel()
+		Dialogue.stop_all()
 		get_tree().reload_current_scene()
 	else:
-		_on_message("No saved game found.")
+		_on_message("ui_nosave")
 
 
 func _on_quality() -> void:
 	GameState.quality = (GameState.quality + 1) % 3
+	GameState.save_settings()
 	quality_changed.emit()
 	_update_settings_labels()
 
@@ -462,12 +496,31 @@ func _on_rain() -> void:
 	_update_settings_labels()
 
 
+func _on_fx() -> void:
+	GameState.fx_level = (GameState.fx_level + 1) % 3
+	GameState.save_settings()
+	fx_changed.emit()
+	_update_settings_labels()
+
+
 func _on_fps() -> void:
 	GameState.show_fps = not GameState.show_fps
 	_update_settings_labels()
 
 
+func _on_voice() -> void:
+	GameState.voices_on = not GameState.voices_on
+	GameState.save_settings()
+	_update_settings_labels()
+
+
+func _on_lang() -> void:
+	var i := Loc.LANGS.find(Loc.lang)
+	GameState.set_language(Loc.LANGS[(i + 1) % Loc.LANGS.size()])
+
+
 func _on_main_menu() -> void:
 	touch.release_all()
+	Dialogue.stop_all()
 	get_tree().paused = false
 	get_tree().change_scene_to_file("res://scenes/title.tscn")

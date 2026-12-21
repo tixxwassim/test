@@ -36,14 +36,14 @@ func _layout() -> void:
 	_s = clampf(minf(w, h) / 720.0, 0.7, 1.6)
 	var s := _s
 	_buttons = {
-		"jump": _btn("jump", "JUMP", Vector2(w - 110.0 * s, h - 120.0 * s), 56.0 * s, "walk"),
-		"sprint": _btn("sprint", "RUN", Vector2(w - 255.0 * s, h - 85.0 * s), 44.0 * s, "walk"),
-		"gas": _btn("accelerate", "GAS", Vector2(w - 110.0 * s, h - 135.0 * s), 68.0 * s, "drive"),
-		"brake": _btn("brake", "BRAKE", Vector2(w - 265.0 * s, h - 100.0 * s), 54.0 * s, "drive"),
-		"handbrake": _btn("handbrake", "HAND", Vector2(w - 255.0 * s, h - 225.0 * s), 38.0 * s, "drive"),
-		"interact": _btn("interact", "USE", Vector2(w - 110.0 * s, h - 275.0 * s), 50.0 * s, "both"),
-		"light": _btn("flashlight", "LIGHT", Vector2(w - 255.0 * s, h - 340.0 * s), 36.0 * s, "both"),
-		"inv": _btn("inventory", "BAG", Vector2(w - 160.0 * s, 52.0 * s), 34.0 * s, "both"),
+		"jump": _btn("jump", "b_jump", Vector2(w - 110.0 * s, h - 120.0 * s), 56.0 * s, "walk"),
+		"sprint": _btn("sprint", "b_run", Vector2(w - 255.0 * s, h - 85.0 * s), 44.0 * s, "walk"),
+		"gas": _btn("accelerate", "b_gas", Vector2(w - 110.0 * s, h - 135.0 * s), 68.0 * s, "drive"),
+		"brake": _btn("brake", "b_brake", Vector2(w - 265.0 * s, h - 100.0 * s), 54.0 * s, "drive"),
+		"handbrake": _btn("handbrake", "b_hand", Vector2(w - 255.0 * s, h - 225.0 * s), 38.0 * s, "drive"),
+		"interact": _btn("interact", "b_use", Vector2(w - 110.0 * s, h - 275.0 * s), 50.0 * s, "both"),
+		"light": _btn("flashlight", "b_light", Vector2(w - 255.0 * s, h - 340.0 * s), 36.0 * s, "both"),
+		"inv": _btn("inventory", "b_bag", Vector2(w - 160.0 * s, 52.0 * s), 34.0 * s, "both"),
 		"pause": _btn("pause", "II", Vector2(w - 70.0 * s, 52.0 * s), 30.0 * s, "both"),
 	}
 	queue_redraw()
@@ -177,7 +177,7 @@ func _set_axis(neg: String, pos: String, value: float) -> void:
 func _draw() -> void:
 	if not active or pad_mode:
 		return
-	var font := ThemeDB.fallback_font
+	var font := get_theme_default_font()
 	for bname in _buttons.keys():
 		var b: Dictionary = _buttons[bname]
 		if not _visible_btn(b):
@@ -187,9 +187,9 @@ func _draw() -> void:
 		var down: bool = b["down"]
 		draw_circle(c, r, Color(1, 1, 1, 0.28 if down else 0.12))
 		draw_arc(c, r, 0.0, TAU, 40, Color(1, 1, 1, 0.55), 2.5)
-		var label: String = b["label"]
+		var label: String = Loc.t(str(b["label"]))
 		if bname == "interact" and driving:
-			label = "EXIT"
+			label = Loc.t("b_exit")
 		var fs := int(maxf(13.0, r * 0.36))
 		draw_string(font, Vector2(c.x - r, c.y + fs * 0.35), label, HORIZONTAL_ALIGNMENT_CENTER, r * 2.0, fs, Color(1, 1, 1, 0.9))
 	var maxr := STICK_RADIUS * _s
